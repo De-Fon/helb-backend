@@ -1,0 +1,132 @@
+import pytest
+
+
+class TestRegistration:
+    """Tests for POST /auth/register"""
+
+    def test_register_success(self, client):
+        """Happy path — valid data should create a user"""
+        response = client.post("/auth/register", json={
+            "username": "newuser",
+            "email":    "newuser@test.com",
+            "password": "ValidPass1"
+        })
+        assert response.status_code == 201
+
+        data = response.json()
+        assert data["message"] == "Account created successfully"
+        assert data["user"]["username"] == "newuser"
+        assert data["user"]["role"] == "student"
+        # Ensure password is never returned
+        assert "password" not in data["user"]
+
+    def test_register_duplicate_username(self, client, registered_student):
+        """Same username twice should return 409"""
+        response = client.post("/auth/register", json={
+            "username": "teststudent",   # already exists from fixture
+            "email":    "different@test.com",
+            "password": "ValidPass1"
+        })
+        assert response.status_code == 409
+        assert "already taken" in response.json()["message"]
+
+    def test_register_duplicate_email(self, client, registered_student):
+        """Same email twice should return 409"""
+        response = client.post("/auth/register", json={
+            "username": "differentuser",
+            "email":    "student@test.com",   # already exists
+            "password": "ValidPass1"
+        })
+        assert response.status_code == 409
+
+    def test_register_invalid_email(self, client):
+        """Malformed email should return 422"""
+        response = client.post("/auth/register", json={
+            "username": "someuser",
+            "email":    "not-an-email",
+            "password": "ValidPass1"
+        })
+        assert response.status_code == 422
+
+    def test_register_weak_password_no_uppercase(self, client):
+        """Password without uppercase should return 422"""
+        response = client.post("/auth/register", json={
+            "username": "someuser",
+            "email":    "someuser@test.com",
+            "password": "weakpass1"    # no uppercase
+        })
+        assert response.status_code == 422
+
+    def test_register_weak_password_no_digit(self, client):
+        """Password without digit should return 422"""
+        response = client.post("/auth/register", json={
+            "username": "someuser",
+            "email":    "someuser@test.com",
+            "password": "NoDigitPass"   # no number
+        })
+        assert response.status_code == 422
+
+    def test_register_missing_fields(self, client):
+        """Missing required fields should return 422"""
+        response = client.post("/auth/register", json={
+            "username": "someuser"
+            # email and password missing
+        })
+        assert response.status_code == 422
+
+
+class TestLogin:
+    """Tests for POST /auth/login"""
+
+    def test_login_success(self, client, registered_student):
+        """Valid credentials should return a token"""
+        response = client.post("/auth/login", json=registered_student)
+        assert response.status_code == 200
+
+        data = response.json()
+        assert "access_token" in data
+        assert data["token_type"] == "bearer"
+        assert data["expires_in"] == 1800
+        assert data["role"] == "student"
+
+    def test_login_wrong_password(self, client, registered_student):
+        """Wrong password should return 401"""
+        response = client.post("/auth/login", json={
+            "username": registered_student["username"],
+            "password": "WrongPass1"
+        })
+        assert response.status_code == 401
+        # Must NOT reveal which field was wrong
+        assert response.json()["message"] == "Invalid username or password"
+
+    def test_login_wrong_username(self, client):
+        """Non-existent username should return 401"""
+        response = client.post("/auth/login", json={
+            "username": "nobody",
+            "password": "SomePass1"
+        })
+        assert response.status_code == 401
+        # Same generic message — doesn't help attackers
+        assert response.json()["message"] == "Invalid username or password"
+
+
+class TestProtectedRoutes:
+    """Tests for routes requiring authentication"""
+
+    def test_get_me_with_token(self, client, student_headers):
+        """Valid token should return user profile"""
+        response = client.get("/auth/me", headers=student_headers)
+        assert response.status_code == 200
+        assert response.json()["username"] == "teststudent"
+
+    def test_get_me_without_token(self, client):
+        """No token should return 401"""
+        response = client.get("/auth/me")
+        assert response.status_code == 401
+
+    def test_get_me_invalid_token(self, client):
+        """Tampered token should return 401"""
+        response = client.get("/auth/me", headers={
+            "Authorization": "Bearer thisisnotavalidtoken"
+        })
+        assert response.status_code == 401
