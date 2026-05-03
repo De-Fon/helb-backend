@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+alembic
+python-jose[cryptography]
+argon2-cffi
+python-dotenv
+pytest
+httpx
+pytest-cov
+pydantic[email]
